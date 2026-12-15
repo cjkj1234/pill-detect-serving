@@ -4,6 +4,8 @@
 
 코드잇 AI 엔지니어 부트캠프 4부(모델 배포·서빙)에서 배운 Docker, 모델 변환·양자화, Streamlit, FastAPI를 실제 프로젝트 모델에 적용했습니다.
 
+**공개 데모**: https://beginner-project-pill-qdxn3ockwweu3hfbg7sagj.streamlit.app/ (Streamlit Community Cloud, YOLO11x · 640px, CPU)
+
 > ⚠️ 연구·학습용 데모입니다. 실험실에서 촬영한 알약 사진으로 학습해서 일반 사진에서는 정확도가 낮습니다. 복약 판단이나 약 식별 같은 의료 목적으로 사용하지 마세요.
 
 ## 구조
@@ -208,7 +210,7 @@ GitHub Actions는 테스트를 돌린 뒤 Docker 이미지 두 개를 빌드하�
 ## 다음 단계
 
 - [ ] YOLO11s · 640px로 학습하고 FP32 / INT8 벤치마크 표 추가
-- [ ] Streamlit Community Cloud에 공개 데모 배포 (Hugging Face Docker Space 설정은 `space/`에 준비, PRO 구독 필요로 보류)
+- [x] Streamlit Community Cloud에 공개 데모 배포 (Hugging Face Docker Space 설정은 `space/`에 준비, PRO 구독 필요로 보류)
 - [ ] Triton Inference Server와 처리량 비교
 
 ## 저장소 구조

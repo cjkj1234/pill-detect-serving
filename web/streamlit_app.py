@@ -137,6 +137,10 @@ st.warning(
 )
 
 uploaded = st.file_uploader("알약 사진 (PNG, JPEG)", type=["png", "jpg", "jpeg"])
+st.caption(
+    "촬영 팁: 학습 사진처럼 세로 사진으로, 위에서 내려다보고, 알약이 사진 긴 변의 1/10 정도 크기로 "
+    "보이게 찍으면 더 잘 맞습니다. 알약을 크게 확대한 사진은 엉뚱한 약으로 높은 신뢰도를 낼 수 있습니다."
+)
 
 if uploaded is not None:
     data = uploaded.getvalue()
@@ -154,34 +158,30 @@ if uploaded is not None:
         st.stop()
 
     detections = result["detections"]
-    left, right = st.columns([3, 2])
+    annotated = draw_boxes(original, detections)
+    st.image(fit_width(annotated, DISPLAY_MAX_WIDTH), caption=f"{len(detections)}개 탐지")
 
-    with left:
-        annotated = draw_boxes(original, detections)
-        st.image(fit_width(annotated, DISPLAY_MAX_WIDTH), caption=f"{len(detections)}개 탐지")
+    if not detections:
+        st.info("신뢰도 기준을 넘는 알약을 찾지 못했습니다.")
+    else:
+        rows = []
+        for number, det in enumerate(detections, start=1):
+            others = ", ".join(f"{c['name']} ({c['prob']:.0%})" for c in det["candidates"][1:])
+            rows.append(
+                {
+                    "번호": number,
+                    "약 이름": det["name"],
+                    "신뢰도": f"{det['score']:.1%}",
+                    "다른 후보": others or "-",
+                }
+            )
+        st.dataframe(rows, hide_index=True, width="stretch")
 
-    with right:
-        if not detections:
-            st.info("신뢰도 기준을 넘는 알약을 찾지 못했습니다.")
-        else:
-            rows = []
-            for number, det in enumerate(detections, start=1):
-                others = ", ".join(f"{c['name']} ({c['prob']:.0%})" for c in det["candidates"][1:])
-                rows.append(
-                    {
-                        "번호": number,
-                        "약 이름": det["name"],
-                        "신뢰도": f"{det['score']:.1%}",
-                        "다른 후보": others or "-",
-                    }
-                )
-            st.dataframe(rows, hide_index=True, width="stretch")
+    timing = result["timing"]
+    st.caption(
+        f"처리 시간: 전체 {timing['total_ms']:.0f} ms · 추론 {timing['inference_ms']:.0f} ms · "
+        f"전·후처리 {timing['preprocess_ms'] + timing['postprocess_ms']:.0f} ms"
+    )
 
-        timing = result["timing"]
-        c1, c2, c3 = st.columns(3)
-        c1.metric("전체", f"{timing['total_ms']:.0f} ms")
-        c2.metric("추론", f"{timing['inference_ms']:.0f} ms")
-        c3.metric("전·후처리", f"{timing['preprocess_ms'] + timing['postprocess_ms']:.0f} ms")
-
-        with st.expander("API 응답 원본 (JSON)"):
-            st.json(result)
+    with st.expander("API 응답 원본 (JSON)"):
+        st.json(result)

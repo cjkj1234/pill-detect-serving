@@ -48,7 +48,8 @@ jobs:
           uv run python -c "import json; d = json.load(open('predict.json', encoding='utf-8')); assert len(d['detections']) == 3, d; print('detections:', [x['name'] for x in d['detections']])"
 
       - name: Smoke test web
-        run: curl --fail --silent http://localhost:8501/_stcore/health
+        # 웹 컨테이너는 healthcheck가 없어 --wait가 Streamlit 서버가 뜨기 전에 끝날 수 있다
+        run: curl --fail --silent --retry 15 --retry-delay 2 --retry-all-errors http://localhost:8501/_stcore/health
 
       - name: Image sizes
         if: always()

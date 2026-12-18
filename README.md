@@ -4,6 +4,8 @@
 
 코드잇 AI 엔지니어 부트캠프 4부(모델 배포·서빙)에서 배운 Docker, 모델 변환·양자화, Streamlit, FastAPI를 실제 프로젝트 모델에 적용했습니다.
 
+**공개 데모**: https://beginner-project-pill-qdxn3ockwweu3hfbg7sagj.streamlit.app/ (Streamlit Community Cloud, YOLO11x · 640px, CPU)
+
 > ⚠️ 연구·학습용 데모입니다. 실험실에서 촬영한 알약 사진으로 학습해서 일반 사진에서는 정확도가 낮습니다. 복약 판단이나 약 식별 같은 의료 목적으로 사용하지 마세요.
 
 ## 구조
@@ -110,6 +112,25 @@ python scripts/export_onnx.py --config configs/yolo11s_640_serving.yaml \
 
 서빙 데모에는 CPU에서 빠른 **YOLO11s · 640px**를 기본으로 잡았습니다. 대회 최고 단일 모델(YOLO11x · 1024px)도 같은 방법으로 내보낼 수 있지만 CPU에서는 훨씬 느립니다.
 
+공개 데모에는 팀 W&B에 남아 있던 **YOLO11x · 640px** 체크포인트(`best-v5`, epoch 242, validation mAP 0.977)를 `--img-size 640`으로 내보내 썼습니다. 내보낼 때 PyTorch와 ONNX 출력 차이는 박스 0.00087px, 점수 0.00000014였습니다.
+
+## 클라우드 배포 (Streamlit Community Cloud)
+
+공개 데모는 프로세스 하나만 띄울 수 있는 Streamlit Community Cloud에 올립니다. 이때는 웹 앱이 API를 거치지 않고 같은 프로세스에서 모델을 돌립니다 (`PILL_BACKEND=local`, [`inprocess.py`](src/pill_serving/inprocess.py)). 응답 형식은 API와 같고, 같은 이미지에서 두 경로의 결과가 같은지 테스트로 확인합니다 ([`test_inprocess.py`](tests/test_inprocess.py)).
+
+- 진입 파일 `web/streamlit_app.py`, 의존성 [`web/requirements.txt`](web/requirements.txt), Python 3.12
+- 가중치는 저장소에 넣지 않고 Hugging Face 비공개 모델 저장소에 둡니다. 앱이 처음 뜰 때 [`model_fetch.py`](src/pill_serving/model_fetch.py)가 토큰으로 받아 옵니다. 방문자는 데모를 쓸 수 있지만 가중치 파일은 받을 수 없습니다.
+- 앱 설정의 Secrets:
+
+```toml
+PILL_BACKEND = "local"
+HF_MODEL_REPO = "<사용자>/<모델 저장소>"
+HF_TOKEN = "hf_..."                    # 읽기 권한 토큰
+MODEL_PATH = "/tmp/pill-model/model.onnx"
+```
+
+Hugging Face Docker Space용 설정도 [`space/`](space)에 있습니다 (API와 웹을 컨테이너 하나로 묶고 `sh scripts/build_space.sh`로 올릴 파일을 모음). 다만 2026년 12월 기준 Docker Space를 무료 CPU에 올리려면 PRO 구독이 필요해서 쓰지 않았습니다.
+
 ## API
 
 | 메서드 | 경로 | 설명 |
@@ -171,7 +192,7 @@ uv run python scripts/benchmark.py models/model.onnx models/model.int8.onnx --im
 uv run pytest
 ```
 
-- 후처리, 전처리, ONNX 추론기, API, 웹 화면 테스트 25개가 있습니다. 더미 ONNX 모델을 테스트 안에서 만들어서 가중치 없이 돕니다.
+- 후처리, 전처리, ONNX 추론기, API, 같은 프로세스 백엔드, 웹 화면 테스트 30개가 있습니다. 더미 ONNX 모델을 테스트 안에서 만들어서 가중치 없이 돕니다.
 - Ultralytics와의 동등성 테스트는 PyTorch가 필요해서 따로 실행합니다. Ultralytics를 import하면 Pillow의 `Image.open`이 바뀌므로 다른 테스트와 같은 프로세스에서 돌리지 않습니다.
 
 ```bash
@@ -180,16 +201,21 @@ uv run --with torch --with torchvision --with ultralytics==8.4.51 pytest tests/t
 
 GitHub Actions는 테스트를 돌린 뒤 Docker 이미지 두 개를 빌드하고, 더미 모델로 컨테이너를 띄워 `/health`, `/predict`, 웹 헬스체크까지 실제 HTTP로 확인합니다.
 
+## 데이터 출처
+
+학습 데이터: AI Hub [경구약제 이미지 데이터](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=576) (aihub.or.kr). 이 모델은 과학기술정보통신부의 재원으로 한국지능정보사회진흥원의 지원을 받아 구축된 "경구약제 이미지 데이터"를 활용해 학습했습니다. 원본 데이터와 학습한 가중치는 이 저장소에 포함하지 않습니다.
+
 ## 한계
 
-- 학습 데이터가 실험실 촬영 이미지라 휴대폰 사진에서는 정확도가 크게 떨어질 것입니다.
-- 학습 데이터(부트캠프 Kaggle 대회, AI Hub 경구약제 이미지)는 이용 조건 때문에 포함하지 않았습니다. 학습한 가중치도 공개 범위를 확인한 뒤 올립니다.
-- 학습된 가중치로 측정한 지연시간·정확도는 아직 없습니다.
+- 학습 데이터가 같은 거리·같은 방향에서 찍은 세로 실험실 사진이라, 그와 다른 사진에는 약합니다. 2026-12-15에 약학정보원 공개 낱알 사진(노바스크정 5mg, 리피토정 20mg)과 제품 사진을 배포된 데모에 그대로 올렸을 때 4장 모두 틀렸고, 일부는 0.94~0.98의 높은 신뢰도로 다른 약을 골랐습니다. 같은 사진을 세로 캔버스에 놓고 알약이 긴 변의 1/10 정도가 되게 줄이면 리피토정은 0.94로 맞혔지만, 크기를 조금만 바꾸거나 90도 돌려도 다시 틀렸습니다. 크기·회전·배경 증강으로 다시 학습하기 전까지는 실사용이 어렵고, 신뢰도 값도 믿을 수 없습니다.
+- 배포된 데모의 결과는 같은 이미지를 로컬에서 돌린 결과와 소수점까지 같았습니다 (서빙 경로 확인). Streamlit Community Cloud에서 추론은 장당 약 0.6~0.7초, 가끔 1.6초까지 걸렸습니다.
+- 학습 데이터(부트캠프 Kaggle 대회, AI Hub 경구약제 이미지)는 이용 조건 때문에 포함하지 않았습니다. 학습한 가중치도 공개하지 않고 비공개 저장소에서 데모에만 씁니다.
+- 학습된 YOLO11x · 640px(FP32 ONNX)의 추론 시간은 CPU 4코어 클라우드 컨테이너에서 약 0.38초였습니다 (임의 이미지, 6회 중 첫 회 제외). 테스트 이미지가 없어 서빙 경로의 정확도(mAP)와 학습된 가중치로 한 Ultralytics 동등성 검증은 아직 하지 않았습니다.
 
 ## 다음 단계
 
 - [ ] YOLO11s · 640px로 학습하고 FP32 / INT8 벤치마크 표 추가
-- [ ] Hugging Face Spaces(Docker)에 공개 데모 배포
+- [x] Streamlit Community Cloud에 공개 데모 배포 (Hugging Face Docker Space 설정은 `space/`에 준비, PRO 구독 필요로 보류)
 - [ ] Triton Inference Server와 처리량 비교
 
 ## 저장소 구조
@@ -203,8 +229,12 @@ GitHub Actions는 테스트를 돌린 뒤 Docker 이미지 두 개를 빌드하�
 │   ├── classes.py       # 클래스 매핑 로드
 │   ├── schemas.py       # 응답 스키마 (pydantic)
 │   ├── config.py        # 환경 변수 설정
+│   ├── responses.py     # 탐지 결과 → 응답 스키마 (API와 같은 프로세스 백엔드가 공유)
+│   ├── inprocess.py     # API 없이 같은 프로세스에서 모델 실행 (Community Cloud용)
+│   ├── model_fetch.py   # 시작할 때 비공개 모델 저장소에서 ONNX 받기
 │   └── dummy.py         # 개발·테스트용 더미 ONNX 생성
-├── web/streamlit_app.py # 데모 웹
+├── web/                 # 데모 웹 (streamlit_app.py, Community Cloud용 requirements.txt)
+├── space/               # Hugging Face Docker Space용 Dockerfile·시작 스크립트
 ├── scripts/             # 더미 모델 생성, INT8 양자화, 벤치마크
 ├── models/              # class_mapping.json (모델 파일은 저장소에 올리지 않음)
 ├── tests/

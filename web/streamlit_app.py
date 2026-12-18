@@ -2,19 +2,26 @@
 
     API_URL=http://localhost:8000 streamlit run web/streamlit_app.py
 
-이 앱은 모델을 직접 불러오지 않는다. 서빙 의존성(onnxruntime 등) 없이 requests·Pillow·Streamlit만 쓴다.
+기본(PILL_BACKEND=api)에서는 모델을 직접 불러오지 않는다. 서빙 의존성(onnxruntime 등) 없이
+requests·Pillow·Streamlit만 쓴다 (Docker 웹 이미지).
+
+PILL_BACKEND=local이면 API 없이 같은 프로세스에서 모델을 불러 쓴다. 프로세스 하나만 띄울 수 있는
+Streamlit Community Cloud용이다 (web/requirements.txt). 응답 형식은 API와 같다.
 """
 
 from __future__ import annotations
 
 import io
 import os
+import sys
+from pathlib import Path
 
 import requests
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")
+BACKEND = os.environ.get("PILL_BACKEND", "api").strip().lower()
 DISPLAY_MAX_WIDTH = 720
 COLORS = ["#E4572E", "#17BEBB", "#FFC914", "#76B041", "#9B5DE5", "#2E86AB"]
 
@@ -22,7 +29,7 @@ st.set_page_config(page_title="PillDetect 알약 탐지 데모", page_icon="💊
 
 
 @st.cache_data(ttl=10, show_spinner=False)
-def fetch_json(path: str) -> tuple[int, dict]:
+def api_get(path: str) -> tuple[int, dict]:
     try:
         response = requests.get(f"{API_URL}{path}", timeout=5)
         return response.status_code, response.json()
@@ -30,7 +37,7 @@ def fetch_json(path: str) -> tuple[int, dict]:
         return 0, {"detail": f"API에 연결할 수 없습니다: {exc}"}
 
 
-def call_predict(name: str, data: bytes, content_type: str) -> tuple[int, dict]:
+def api_predict(name: str, data: bytes, content_type: str) -> tuple[int, dict]:
     try:
         response = requests.post(
             f"{API_URL}/predict", files={"file": (name, data, content_type)}, timeout=60
@@ -40,6 +47,26 @@ def call_predict(name: str, data: bytes, content_type: str) -> tuple[int, dict]:
         return 0, {"detail": f"API에 연결할 수 없습니다: {exc}"}
     except ValueError:
         return 0, {"detail": "API 응답을 해석할 수 없습니다."}
+
+
+@st.cache_resource(show_spinner="모델을 불러오는 중입니다 (처음 한 번만)...")
+def local_backend():
+    try:
+        from pill_serving.inprocess import InProcessBackend
+    except ImportError:  # 패키지를 설치하지 않은 곳(Community Cloud)에서는 저장소의 src를 쓴다
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from pill_serving.inprocess import InProcessBackend
+    return InProcessBackend()
+
+
+def fetch_json(path: str) -> tuple[int, dict]:
+    return local_backend().get(path) if BACKEND == "local" else api_get(path)
+
+
+def call_predict(name: str, data: bytes, content_type: str) -> tuple[int, dict]:
+    if BACKEND == "local":
+        return local_backend().predict(data)
+    return api_predict(name, data, content_type)
 
 
 def draw_boxes(image: Image.Image, detections: list[dict]) -> Image.Image:
@@ -72,7 +99,10 @@ def fit_width(image: Image.Image, max_width: int) -> Image.Image:
 # --- 사이드바: API 상태 -----------------------------------------------------------
 with st.sidebar:
     st.header("서빙 상태")
-    st.caption(f"API: `{API_URL}`")
+    if BACKEND == "local":
+        st.caption("실행 방식: 웹 앱 안에서 모델 실행 (API 서버 없음)")
+    else:
+        st.caption(f"API: `{API_URL}`")
     status, health = fetch_json("/health")
     if status == 200 and health.get("model_loaded"):
         st.success("모델 로드됨")
@@ -91,7 +121,7 @@ with st.sidebar:
     else:
         st.error(health.get("detail", "API 상태를 확인할 수 없습니다."))
     if st.button("상태 새로고침"):
-        fetch_json.clear()
+        api_get.clear()
         st.rerun()
 
 # --- 본문 -------------------------------------------------------------------------
@@ -107,6 +137,14 @@ st.warning(
 )
 
 uploaded = st.file_uploader("알약 사진 (PNG, JPEG)", type=["png", "jpg", "jpeg"])
+st.caption(
+    "촬영 팁: 학습 사진처럼 세로 사진으로, 위에서 내려다보고, 알약이 사진 긴 변의 1/10 정도 크기로 "
+    "보이게 찍으면 더 잘 맞습니다. 알약을 크게 확대한 사진은 엉뚱한 약으로 높은 신뢰도를 낼 수 있습니다."
+)
+st.caption(
+    '학습 데이터: AI Hub "경구약제 이미지 데이터"(aihub.or.kr). 이 모델은 과학기술정보통신부의 재원으로 '
+    '한국지능정보사회진흥원의 지원을 받아 구축된 "경구약제 이미지 데이터"를 활용해 학습했습니다.'
+)
 
 if uploaded is not None:
     data = uploaded.getvalue()
@@ -124,34 +162,30 @@ if uploaded is not None:
         st.stop()
 
     detections = result["detections"]
-    left, right = st.columns([3, 2])
+    annotated = draw_boxes(original, detections)
+    st.image(fit_width(annotated, DISPLAY_MAX_WIDTH), caption=f"{len(detections)}개 탐지")
 
-    with left:
-        annotated = draw_boxes(original, detections)
-        st.image(fit_width(annotated, DISPLAY_MAX_WIDTH), caption=f"{len(detections)}개 탐지")
+    if not detections:
+        st.info("신뢰도 기준을 넘는 알약을 찾지 못했습니다.")
+    else:
+        rows = []
+        for number, det in enumerate(detections, start=1):
+            others = ", ".join(f"{c['name']} ({c['prob']:.0%})" for c in det["candidates"][1:])
+            rows.append(
+                {
+                    "번호": number,
+                    "약 이름": det["name"],
+                    "신뢰도": f"{det['score']:.1%}",
+                    "다른 후보": others or "-",
+                }
+            )
+        st.dataframe(rows, hide_index=True, width="stretch")
 
-    with right:
-        if not detections:
-            st.info("신뢰도 기준을 넘는 알약을 찾지 못했습니다.")
-        else:
-            rows = []
-            for number, det in enumerate(detections, start=1):
-                others = ", ".join(f"{c['name']} ({c['prob']:.0%})" for c in det["candidates"][1:])
-                rows.append(
-                    {
-                        "번호": number,
-                        "약 이름": det["name"],
-                        "신뢰도": f"{det['score']:.1%}",
-                        "다른 후보": others or "-",
-                    }
-                )
-            st.dataframe(rows, hide_index=True, width="stretch")
+    timing = result["timing"]
+    st.caption(
+        f"처리 시간: 전체 {timing['total_ms']:.0f} ms · 추론 {timing['inference_ms']:.0f} ms · "
+        f"전·후처리 {timing['preprocess_ms'] + timing['postprocess_ms']:.0f} ms"
+    )
 
-        timing = result["timing"]
-        c1, c2, c3 = st.columns(3)
-        c1.metric("전체", f"{timing['total_ms']:.0f} ms")
-        c2.metric("추론", f"{timing['inference_ms']:.0f} ms")
-        c3.metric("전·후처리", f"{timing['preprocess_ms'] + timing['postprocess_ms']:.0f} ms")
-
-        with st.expander("API 응답 원본 (JSON)"):
-            st.json(result)
+    with st.expander("API 응답 원본 (JSON)"):
+        st.json(result)

@@ -16,52 +16,13 @@ from fastapi.concurrency import run_in_threadpool
 
 from . import DISCLAIMER, __version__
 from .config import Settings
-from .detector import Detector, PredictionResult
+from .detector import Detector
 from .preprocess import InvalidImageError, load_image
-from .schemas import (
-    Box,
-    Candidate,
-    Detection,
-    HealthResponse,
-    ImageInfo,
-    ModelInfo,
-    PredictResponse,
-    Timing,
-)
+from .responses import model_info as build_model_info
+from .responses import to_response as _to_response
+from .schemas import HealthResponse, ModelInfo, PredictResponse
 
 logger = logging.getLogger("pill_serving")
-
-
-def _to_response(result: PredictionResult) -> PredictResponse:
-    return PredictResponse(
-        image=ImageInfo(width=result.width, height=result.height),
-        detections=[
-            Detection(
-                box=Box(x1=d.box[0], y1=d.box[1], x2=d.box[2], y2=d.box[3]),
-                score=d.score,
-                class_id=d.pill.class_id,
-                category_id=d.pill.category_id,
-                name=d.pill.name,
-                candidates=[
-                    Candidate(
-                        class_id=c.pill.class_id,
-                        category_id=c.pill.category_id,
-                        name=c.pill.name,
-                        prob=c.prob,
-                    )
-                    for c in d.candidates
-                ],
-            )
-            for d in result.detections
-        ],
-        timing=Timing(
-            preprocess_ms=result.timing_ms["preprocess"],
-            inference_ms=result.timing_ms["inference"],
-            postprocess_ms=result.timing_ms["postprocess"],
-            total_ms=result.timing_ms["total"],
-        ),
-        disclaimer=DISCLAIMER,
-    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -98,18 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/model", response_model=ModelInfo)
     def model_info(request: Request) -> ModelInfo:
-        detector = get_detector(request)
-        return ModelInfo(
-            model_file=detector.model_path.name,
-            input_size=detector.input_size,
-            num_classes=len(detector.classes),
-            providers=detector.providers,
-            conf_threshold=settings.conf_threshold,
-            iou_threshold=settings.iou_threshold,
-            max_detections=settings.max_detections,
-            class_agnostic_nms=settings.class_agnostic_nms,
-            disclaimer=DISCLAIMER,
-        )
+        return build_model_info(get_detector(request), settings)
 
     @app.post("/predict", response_model=PredictResponse)
     async def predict(request: Request, file: UploadFile = File(..., description="알약 사진 (PNG/JPEG)")) -> PredictResponse:

@@ -1,0 +1,10 @@
+# Streamlit Community Cloud용 의존성 (PILL_BACKEND=local: 웹 앱 안에서 모델 실행).
+# Community Cloud는 진입 파일(web/streamlit_app.py)과 같은 폴더의 이 파일을 먼저 읽는다.
+# 로컬·Docker·CI는 이 파일이 아니라 pyproject.toml + uv.lock을 쓴다.
+streamlit>=1.67.0
+requests>=2.32.0
+pillow>=10.4.0
+onnxruntime>=1.20.0
+numpy>=2.0.0
+opencv-python-headless>=4.10.0
+pydantic>=2.7.0
